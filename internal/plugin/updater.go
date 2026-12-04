@@ -6,13 +6,13 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
 )
 
-var versionFieldPattern = regexp.MustCompile(`(?m)^(\s*"version"\s*:\s*)"[^"]*"(\s*,?\s*)$`)
 var indentationPattern = regexp.MustCompile(`(?m)^(\s+)"[^"]+"\s*:`)
 
 // Updater updates package.json version fields.
@@ -58,12 +58,47 @@ func (u *Updater) prepare(path, version string) (string, string, error) {
 		return "", "", fmt.Errorf("version field not found in %s", path)
 	}
 
-	if !versionFieldPattern.Match(data) {
-		return "", "", fmt.Errorf("version field not found in %s", path)
+	if _, ok := decoded["version"].(string); !ok {
+		return "", "", fmt.Errorf("version field in %s must be a string", path)
 	}
 
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if _, err := decoder.Token(); err != nil {
+		return "", "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	var start, end int
+	found := false
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return "", "", fmt.Errorf("parse %s: %w", path, err)
+		}
+		valueStart := int(decoder.InputOffset())
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return "", "", fmt.Errorf("parse %s: %w", path, err)
+		}
+		if key == "version" {
+			if found {
+				return "", "", fmt.Errorf("duplicate version field in %s", path)
+			}
+			found = true
+			end = int(decoder.InputOffset())
+			start = end - len(value)
+			if start < valueStart {
+				return "", "", fmt.Errorf("invalid version field in %s", path)
+			}
+		}
+	}
+	if !found {
+		return "", "", fmt.Errorf("version field not found in %s", path)
+	}
+	quoted, err := json.Marshal(version)
+	if err != nil {
+		return "", "", fmt.Errorf("encode version: %w", err)
+	}
 	before := string(data)
-	updated := versionFieldPattern.ReplaceAllString(before, `${1}"`+version+`"${2}`)
+	updated := before[:start] + string(quoted) + before[end:]
 	return before, updated, nil
 }
 
