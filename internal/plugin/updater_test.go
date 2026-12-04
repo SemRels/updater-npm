@@ -138,20 +138,41 @@ func TestUpdaterInvalidJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() {
 		if err := os.RemoveAll(dir); err != nil {
 			t.Errorf("remove temporary directory: %v", err)
 		}
 	})
-
 	file := filepath.Join(dir, "package.json")
 	if err := os.WriteFile(file, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	err = NewUpdater().Update(file, "1.3.0")
 	if err == nil || !strings.Contains(err.Error(), "parse") {
 		t.Fatalf("expected parse error, got %v", err)
+	}
+}
+func TestUpdateOnlyTopLevelVersion(t *testing.T) {
+	for _, original := range []string{
+		`{"name":"demo","version":"1.0.0","config":{"version":"dependency"}}`,
+		"{\n  \"version\": \"1.0.0\",\n  \"config\": {\n    \"version\": \"dependency\"\n  }\n}\n",
+	} {
+		path := filepath.Join(t.TempDir(), "package.json")
+		if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		diff, err := NewUpdater().Diff(path, "2.0.0")
+		if err != nil || !strings.Contains(diff, "2.0.0") {
+			t.Fatalf("diff = %q, err = %v", diff, err)
+		}
+		if err := NewUpdater().Update(path, "2.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), `"dependency"`) || strings.Contains(string(data), `"1.0.0"`) {
+			t.Fatalf("updated = %s, err = %v", data, err)
+		}
 	}
 }
 
