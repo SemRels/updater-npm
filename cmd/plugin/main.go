@@ -14,10 +14,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	updaterplugin "github.com/SemRels/updater-npm/internal/plugin"
+	"github.com/SemRels/semrel-api/sdk"
 )
 
-const pluginSchemaVersion = 1
+const (
+	pluginName          = "updater-npm"
+	pluginSchemaVersion = 1
+)
+
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
 
 type versionUpdater interface {
 	Diff(path, version string) (string, error)
@@ -27,7 +33,13 @@ type versionUpdater interface {
 type commandRunner func(context.Context, string, string, ...string) error
 
 func main() {
-	os.Exit(run(context.Background(), os.Stdout, os.Stderr, os.Getenv, updaterplugin.NewUpdater(), exec.LookPath, runCommand))
+	sdk.Serve(sdk.Plugin{
+		Name:           pluginName,
+		Version:        version,
+		SchemaVersion:  pluginSchemaVersion,
+		SupportsDryRun: true,
+		Updater:        newUpdaterServer(os.Stderr),
+	})
 }
 
 func run(
@@ -49,12 +61,9 @@ func run(
 	}
 	version = strings.TrimPrefix(version, "v")
 
-	file := getenv("SEMREL_PLUGIN_FILE")
-	if file == "" {
-		file = "package.json"
-	}
+	file := targetFile(getenv)
 
-	if strings.EqualFold(getenv("SEMREL_DRY_RUN"), "true") || getenv("SEMREL_DRY_RUN") == "1" || strings.EqualFold(getenv("SEMREL_PLUGIN_DRY_RUN"), "true") {
+	if isDryRun(getenv) {
 		diff, err := updater.Diff(file, version)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "updater-npm: %v\n", err)
@@ -111,4 +120,15 @@ func runCommand(ctx context.Context, dir, name string, args ...string) error {
 		return err
 	}
 	return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(output)))
+}
+
+func targetFile(getenv func(string) string) string {
+	if file := getenv("SEMREL_PLUGIN_FILE"); file != "" {
+		return file
+	}
+	return "package.json"
+}
+
+func isDryRun(getenv func(string) string) bool {
+	return strings.EqualFold(getenv("SEMREL_DRY_RUN"), "true") || getenv("SEMREL_DRY_RUN") == "1" || strings.EqualFold(getenv("SEMREL_PLUGIN_DRY_RUN"), "true")
 }
